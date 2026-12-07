@@ -746,3 +746,84 @@ def test_the_readme_example(home, capsys):
         "  cursor  example.remote-tools  0.9.1",
         "2 extensions to review. Once you trust the changes, run `extwatch lock` to accept them.",
     ]
+
+
+def test_list_json(vscode, capsys):
+    install(vscode)
+    (vscode / "broken").mkdir()
+    assert run("list", "--json") == 0
+    assert json.loads(capsys.readouterr().out) == {
+        "extensions": [
+            {
+                "source": "vscode",
+                "id": "example.formatter",
+                "version": "1.0.0",
+                "folder": "example.formatter-1.0.0",
+            }
+        ],
+        "problems": [{"source": "vscode", "folder": "broken", "reason": "no package.json"}],
+    }
+
+
+def test_diff_json(vscode, locked, capsys):
+    assert run("diff", "--json") == 0
+    assert json.loads(capsys.readouterr().out) == {"reviews": [], "removed": [], "extensions": 1}
+    update(vscode, locked, activationEvents=["*"])
+    install(vscode, "example.fresh")
+    assert run("diff", "--json") == 1
+    assert json.loads(capsys.readouterr().out) == {
+        "reviews": [
+            {
+                "source": "vscode",
+                "id": "example.formatter",
+                "version": "1.1.0",
+                "old_version": "1.0.0",
+                "changes": [
+                    {
+                        "rule": "activation",
+                        "text": 'starts with the editor: activationEvents include "*"',
+                    }
+                ],
+            },
+            {
+                "source": "vscode",
+                "id": "example.fresh",
+                "version": "1.0.0",
+                "old_version": None,
+                "changes": [{"rule": "new", "text": "not in the lock"}],
+            },
+        ],
+        "removed": [],
+        "extensions": 2,
+    }
+
+
+def test_check_json(tmp_path, vscode, capsys):
+    install(vscode, "test-only.listed")
+    (tmp_path / "list.md").write_text(REMOVED_PACKAGES)
+    assert run("check", "--ioc", tmp_path / "list.md", "--json") == 1
+    assert json.loads(capsys.readouterr().out) == {
+        "matches": [
+            {"source": "vscode", "id": "test-only.listed", "version": "1.0.0", "note": "Malware"}
+        ],
+        "problems": [],
+    }
+
+
+def test_check_json_fails_when_it_cannot_read_an_extension(tmp_path, vscode, capsys):
+    (vscode / "broken").mkdir()
+    (tmp_path / "list.json").write_text('["test-only.listed"]')
+    assert run("check", "--ioc", tmp_path / "list.json", "--json") == 1
+    assert json.loads(capsys.readouterr().out) == {
+        "matches": [],
+        "problems": [{"source": "vscode", "folder": "broken", "reason": "no package.json"}],
+    }
+
+
+def test_json_escapes_control_and_invisible_characters(vscode, capsys):
+    install(vscode, version="1.0.0\x1b[2J\u200b")
+    assert run("list", "--json") == 0
+    out = capsys.readouterr().out
+    assert all(char.isascii() and (char.isprintable() or char == "\n") for char in out)
+    assert "\\u001b[2J\\u200b" in out
+    assert json.loads(out)["extensions"][0]["version"] == "1.0.0\x1b[2J\u200b"
