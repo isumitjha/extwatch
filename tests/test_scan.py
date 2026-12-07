@@ -11,6 +11,7 @@ from extwatch.scan import (
     Invisible,
     Source,
     Unreadable,
+    hosts,
     invisible,
     lenient_json,
     parse_manifest,
@@ -132,6 +133,28 @@ def test_a_flag_tag_sequence_must_end_with_cancel_tag():
     assert not FLAG_TAGS.fullmatch(ENGLAND[1:-1])
     # Tag characters that only look like a flag still count, after a flag or not.
     assert invisible("\U0001f3f4" + ENGLAND[1:-1] * 4) is not None
+
+
+def test_hosts_come_from_urls_written_in_strings():
+    text = """
+    // see https://docs.example.com/guide, which is in a comment, not a string
+    fetch("https://API.Example.net/v1/upload?x=1");
+    const ws = new WebSocket('wss://socket.example.org:8443/live');
+    const login = `https://user:secret@login.example.com/`;
+    get("http://203.0.113.7/payload");
+    get("https://localhost:3000"); get("http://1.2.3"); get("https://bad..example.com");
+    get("HTTPS://Upper.Example.com/"); get('https:\\/\\/escaped.example.org\\/x');
+    get("https://%s.example.com");  // longer than a host name can be
+    """.replace("%s", "b" * 250)
+    assert hosts(text, 100) == {
+        "api.example.net",
+        "socket.example.org",
+        "login.example.com",
+        "203.0.113.7",
+        "upper.example.com",
+        "escaped.example.org",
+    }
+    assert len(hosts(text, 3)) == 3
 
 
 def test_lenient_json_accepts_comments_and_trailing_commas():
