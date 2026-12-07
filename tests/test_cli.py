@@ -827,3 +827,95 @@ def test_json_escapes_control_and_invisible_characters(vscode, capsys):
     assert all(char.isascii() and (char.isprintable() or char == "\n") for char in out)
     assert "\\u001b[2J\\u200b" in out
     assert json.loads(out)["extensions"][0]["version"] == "1.0.0\x1b[2J\u200b"
+
+
+@pytest.fixture
+def pending(home, capsys):
+    """Two extensions locked in two editors, each updated since: two changes to review."""
+    vscode, cursor = home / ".vscode" / "extensions", home / ".cursor" / "extensions"
+    first = install(vscode, "example.first")
+    second = install(vscode, "example.second")
+    other = install(cursor, "example.first")
+    install(cursor, "example.gone")
+    assert run("lock") == 0
+    update(vscode, first, "example.first", activationEvents=["*"])
+    update(vscode, second, "example.second", activationEvents=["*"])
+    update(cursor, other, "example.first", activationEvents=["*"])
+    shutil.rmtree(cursor / "example.gone-1.0.0")
+    capsys.readouterr()
+
+
+def test_lock_only_accepts_the_named_extension_and_keeps_the_rest(tmp_path, pending, capsys):
+    assert run("lock", "--only", "Example.First") == 0
+    assert lines(capsys)[0] == [
+        "Locked 2 extensions again in extwatch.lock.json; the rest of the lock is unchanged."
+    ]
+    sources = json.loads((tmp_path / "extwatch.lock.json").read_text())["sources"]
+    assert sources["vscode"]["example.first"]["version"] == "1.1.0"
+    assert sources["cursor"]["example.first"]["version"] == "1.1.0"
+    assert sources["vscode"]["example.second"]["version"] == "1.0.0"
+    assert run("diff") == 1
+    assert lines(capsys)[0] == [
+        "vscode  example.second  1.0.0 -> 1.1.0",
+        '  starts with the editor: activationEvents include "*"',
+        "Removed since the lock:",
+        "  cursor  example.gone  1.0.0",
+        "1 extension to review. Once you trust the changes, run `extwatch lock` to accept them.",
+    ]
+
+
+def test_lock_only_drops_an_uninstalled_extension(tmp_path, pending, capsys):
+    assert run("lock", "--only", "example.gone", "--only", "example.second") == 0
+    sources = json.loads((tmp_path / "extwatch.lock.json").read_text())["sources"]
+    assert sorted(sources["cursor"]) == ["example.first"]
+    capsys.readouterr()
+    run("diff")
+    assert "Removed since the lock:" not in lines(capsys)[0]
+
+
+@pytest.mark.parametrize("updated", [False, True], ids=["same-folder", "updated-folder"])
+def test_lock_only_keeps_the_entry_of_an_extension_it_cannot_read(
+    tmp_path, vscode, capsys, updated
+):
+    folder = install(vscode)
+    assert run("lock") == 0
+    before = (tmp_path / "extwatch.lock.json").read_bytes()
+    if updated:
+        folder = update(vscode, folder)
+    (folder / "package.json").write_text("{")
+    assert run("lock", "--only", "example.formatter") == 1
+    assert (tmp_path / "extwatch.lock.json").read_bytes() == before
+    assert lines(capsys)[0][-3:] == [
+        "  package.json is not valid JSON",
+        "Locked 0 extensions again in extwatch.lock.json; the rest of the lock is unchanged.",
+        "Check the 1 finding above before you rely on this lock.",
+    ]
+
+
+def test_lock_only_keeps_folders_it_did_not_read(tmp_path, capsys):
+    first, second = tmp_path / "first", tmp_path / "second"
+    old = install(first, "example.tool")
+    install(second, "example.tool")
+    assert run("lock", "--dir", first, "--dir", second) == 0
+    update(first, old, "example.tool")
+    assert run("lock", "--only", "example.tool", "--dir", first) == 0
+    sources = json.loads((tmp_path / "extwatch.lock.json").read_text())["sources"]
+    assert sources[str(first)]["example.tool"]["version"] == "1.1.0"
+    assert sources[str(second)]["example.tool"]["version"] == "1.0.0"
+
+
+@pytest.mark.parametrize(
+    ("args", "message"),
+    [
+        (["--only", "example.unknown"], "not installed and not in extwatch.lock.json"),
+        (["--only", "example.first", "-o", "missing.json"], "missing.json does not exist"),
+    ],
+)
+def test_lock_only_needs_a_lock_and_a_known_extension(tmp_path, pending, capsys, args, message):
+    before = (tmp_path / "extwatch.lock.json").read_bytes()
+    with pytest.raises(SystemExit) as exit:
+        run("lock", *args)
+    assert exit.value.code == 2
+    assert message in capsys.readouterr().err
+    assert (tmp_path / "extwatch.lock.json").read_bytes() == before
+    assert not (tmp_path / "missing.json").exists()

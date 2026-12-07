@@ -53,10 +53,12 @@ def entry(extension: Extension) -> dict[str, Any]:
     }
 
 
-def dump(extensions: list[Extension]) -> str:
-    sources: dict[str, dict[str, Any]] = {}
+def dump(extensions: list[Extension], kept: dict[str, dict[str, Any]] | None = None) -> str:
+    """The lock for `extensions`, added to the entries `kept` from an earlier lock."""
+    sources = {source: dict(items) for source, items in (kept or {}).items()}
     for extension in extensions:
         sources.setdefault(extension.source, {})[extension.key] = entry(extension)
+    sources = {source: items for source, items in sources.items() if items}
     return json.dumps({"extwatch": FORMAT, "sources": sources}, indent=2, sort_keys=True) + "\n"
 
 

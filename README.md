@@ -50,7 +50,14 @@ Removed since the lock:
 2 extensions to review. Once you trust the changes, run `extwatch lock` to accept them.
 ```
 
-An update that only changes its code and version, without any of the changes below, is not listed. When you have looked at what was flagged, run `extwatch lock` again to accept the new state. `diff LOCK` reads another lock file. Run `diff` from a scheduled job or a shell startup file to hear about changes soon after they arrive.
+An update that only changes its code and version, without any of the changes below, is not listed. When you have looked at what was flagged, run `extwatch lock` again to accept the new state, or accept only what you have reviewed:
+
+```console
+$ extwatch lock --only example.notes
+Locked 1 extension again in extwatch.lock.json; the rest of the lock is unchanged.
+```
+
+`--only ID` (repeatable) records the named extension again in every editor that has it and leaves the rest of the lock as it was, so changes nobody has looked at stay flagged. A named extension that is no longer installed leaves the lock; one that cannot be read keeps its old entry. `diff LOCK` reads another lock file. Run `diff` from a scheduled job or a shell startup file to hear about changes soon after they arrive.
 
 `check --ioc FILE` looks for installed extensions on a list of known-bad ids and versions that you supply. With a test list, `known-bad.json`, that holds `[{"id": "example.notes", "note": "test entry"}]`:
 
@@ -182,7 +189,6 @@ Tests build extension folders in a temporary directory, with an empty home folde
 
 ## Roadmap
 
-- Accept reviewed changes one extension at a time, without locking everything again
 - Flag network hostnames that an update adds to an extension's JavaScript
 
 ## License
