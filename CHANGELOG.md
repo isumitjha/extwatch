@@ -7,6 +7,7 @@ Notable changes to this project. The format follows [Keep a Changelog](https://k
 ### Added
 
 - `--json` for `list`, `diff` and `check` prints the result as JSON, with a rule name for each change `diff` reports and the same exit codes.
+- `lock --only ID` (repeatable) accepts the reviewed extensions only: it records them again and keeps the rest of the existing lock, so changes not yet reviewed stay flagged.
 
 ## [0.1.0]
 

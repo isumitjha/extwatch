@@ -11,8 +11,8 @@ from pathlib import Path
 from typing import Any
 
 from extwatch import ioc
-from extwatch.lock import LockError, Review, content, diff, dump, load, unreadable, write
-from extwatch.scan import INVISIBLE, Scan, Source, default_sources, scan
+from extwatch.lock import LockError, Review, content, diff, dump, load, owner, unreadable, write
+from extwatch.scan import INVISIBLE, Problem, Scan, Source, default_sources, scan
 
 LOCK = "extwatch.lock.json"
 
@@ -96,9 +96,36 @@ def list_command(folders: list[Source], as_json: bool = False) -> int:
     return 0
 
 
-def lock_command(folders: list[Source], output: Path) -> int:
+def held(problem: Problem, kept: dict[str, dict[str, Any]]) -> str | None:
+    """The id of the extension in a folder that could not be read, if it is known."""
+    if problem.extension:
+        return problem.extension.key
+    return owner(problem.folder, kept.get(problem.source, {}))
+
+
+def accept(found: Scan, kept: dict[str, dict[str, Any]], only: list[str], output: Path) -> None:
+    """Keep only the named extensions in `found`, and drop their old entries from `kept`:
+    installed ones are recorded again, uninstalled ones leave the lock. An extension that
+    cannot be read keeps its old entry."""
+    wanted = {name.lower() for name in only}
+    unread = {(p.source, key) for p in found.problems if (key := held(p, kept)) in wanted}
+    known = {e.key for e in found.extensions} | {key for _, key in unread}
+    known |= {key for items in kept.values() for key in items}
+    if unknown := sorted(wanted - known):
+        raise Failure(f"not installed and not in {output}: {', '.join(unknown)}")
+    for source in found.sources:  # folders that were not read this time stay as they are
+        for key in wanted - {key for s, key in unread if s == source}:
+            kept.get(source, {}).pop(key, None)
+    found.extensions = [e for e in found.extensions if e.key in wanted]
+    found.problems = [p for p in found.problems if (p.source, held(p, kept)) in unread]
+
+
+def lock_command(folders: list[Source], output: Path, only: list[str] | None = None) -> int:
+    kept = load(output) if only else {}
     found = scan(folders, full=True)
-    write(output, dump(found.extensions))
+    if only:
+        accept(found, kept, only, output)
+    write(output, dump(found.extensions, kept))
     reviews = [unreadable(problem, {}) for problem in found.problems]
     for extension in found.extensions:
         flagged = extension.invisible.keys() | extension.unscanned | extension.skipped.keys()
@@ -106,7 +133,10 @@ def lock_command(folders: list[Source], output: Path) -> int:
             reviews.append(Review(extension.source, extension.id, extension.version, None, changes))
     show(reviews)
     locked = count(len(found.extensions), "extension")
-    say(f"Locked {locked} from {count(len(folders), 'folder')} in {output}.")
+    if only:
+        say(f"Locked {locked} again in {output}; the rest of the lock is unchanged.")
+    else:
+        say(f"Locked {locked} from {count(len(folders), 'folder')} in {output}.")
     if reviews:
         say(f"Check the {count(len(reviews), 'finding')} above before you rely on this lock.")
     return 1 if reviews else 0
@@ -190,6 +220,13 @@ def main(argv: list[str] | None = None) -> int:
         default=Path(LOCK),
         help=f"lock file to write (default: {LOCK})",
     )
+    locker.add_argument(
+        "--only",
+        action="append",
+        metavar="ID",
+        help="record only this extension (publisher.name) again, in every editor, and keep the "
+        "rest of the existing lock as it is (repeatable)",
+    )
     differ = commands.add_parser(
         "diff", parents=[common, output], help="flag risky changes since the lock"
     )
@@ -215,7 +252,7 @@ def main(argv: list[str] | None = None) -> int:
         if args.command == "list":
             return list_command(folders, args.json)
         if args.command == "lock":
-            return lock_command(folders, args.output)
+            return lock_command(folders, args.output, args.only)
         if args.command == "diff":
             return diff_command(folders, args.lock, args.json)
         return check_command(folders, args.ioc, args.json)
