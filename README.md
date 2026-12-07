@@ -60,6 +60,32 @@ cursor  example.notes  0.2.0  test entry
 1 installed extension on the list.
 ```
 
+`--json` prints the result of `list`, `diff` or `check` as JSON, for scripts and CI, with the same exit codes. Each change in `diff` has a `rule` (`new`, `publisher`, `entry-point`, `dependency`, `activation`, `executable`, `invisible-unicode`, `unscanned`, `unchecked`, `in-place` or `unreadable`) next to its text:
+
+```console
+$ extwatch diff --json
+{
+  "reviews": [
+    {
+      "source": "cursor",
+      "id": "example.notes",
+      "version": "0.2.0",
+      "old_version": null,
+      "changes": [
+        {
+          "rule": "new",
+          "text": "not in the lock"
+        }
+      ]
+    }
+  ],
+  "removed": [],
+  "extensions": 4
+}
+```
+
+`list --json` gives `extensions` (`source`, `id`, `version`, `folder`) and `problems` (`source`, `folder`, `reason`), and `check --json` gives `matches` (`source`, `id`, `version`, `note`) and `problems`. Control and invisible characters in names come out as JSON escapes such as `\u200b`.
+
 `--dir DIR` (repeatable) reads the extensions in `DIR` instead of the editors' own folders, for a portable install, a remote server's `~/.vscode-server/extensions`, or a folder given to the editor with `--extensions-dir`. Use the same `--dir` for `lock` and `diff`.
 
 | Exit code | Meaning |
@@ -134,7 +160,7 @@ Each extension is a folder with a `package.json`. Folders listed in the editor's
 - **No FIFOs, sockets or devices.** Files are checked before they are opened, and opened without blocking.
 - **Limits.** `package.json` up to 4 MiB. JavaScript over 64 MiB is hashed but not scanned. An extension with more than 100,000 files and folders, more than 4 GiB of files or folders nested more than 64 deep is reported instead of read.
 - **Lenient manifests.** A byte order mark, comments and trailing commas in `package.json` are accepted, as the editors accept them. An extension whose `package.json` still cannot be parsed is reported as one that cannot be checked.
-- **Safe output.** Every name, version and path from an extension or a list is printed with control characters (newlines included), escape sequences, bidirectional controls and the invisible characters above replaced by `?`. Characters the terminal's encoding cannot show are printed as `?` too.
+- **Safe output.** Every name, version and path from an extension or a list is printed with control characters (newlines included), escape sequences, bidirectional controls and the invisible characters above replaced by `?`, or escaped in `--json` output. Characters the terminal's encoding cannot show are printed as `?` too.
 
 ## Limits
 
@@ -156,7 +182,6 @@ Tests build extension folders in a temporary directory, with an empty home folde
 
 ## Roadmap
 
-- JSON output for scripts and CI
 - Accept reviewed changes one extension at a time, without locking everything again
 - Flag network hostnames that an update adds to an extension's JavaScript
 

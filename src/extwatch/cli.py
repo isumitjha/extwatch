@@ -2,10 +2,13 @@
 
 import argparse
 import io
+import json
 import os
 import sys
+from dataclasses import asdict
 from importlib.metadata import version
 from pathlib import Path
+from typing import Any
 
 from extwatch import ioc
 from extwatch.lock import LockError, Review, content, diff, dump, load, unreadable, write
@@ -69,8 +72,24 @@ def problems_to_stderr(found: Scan) -> None:
     table([(p.source, p.folder, f"not read: {p.reason}") for p in found.problems], error=True)
 
 
-def list_command(folders: list[Source]) -> int:
+def emit(data: dict[str, Any]) -> None:
+    """Print JSON; ensure_ascii escapes every control and invisible character in names."""
+    print(json.dumps(data, indent=2, ensure_ascii=True), flush=True)
+
+
+def problems(found: Scan) -> list[dict[str, str]]:
+    return [{"source": p.source, "folder": p.folder, "reason": p.reason} for p in found.problems]
+
+
+def list_command(folders: list[Source], as_json: bool = False) -> int:
     found = scan(folders, full=False)
+    if as_json:
+        extensions = [
+            {"source": e.source, "id": e.id, "version": e.version, "folder": e.folder}
+            for e in found.extensions
+        ]
+        emit({"extensions": extensions, "problems": problems(found)})
+        return 0
     table([(e.source, e.id, e.version) for e in found.extensions])
     problems_to_stderr(found)
     say(f"{count(len(found.extensions), 'extension')} in {count(len(folders), 'folder')}.")
@@ -93,10 +112,18 @@ def lock_command(folders: list[Source], output: Path) -> int:
     return 1 if reviews else 0
 
 
-def diff_command(folders: list[Source], path: Path) -> int:
+def diff_command(folders: list[Source], path: Path, as_json: bool = False) -> int:
     locked = load(path)
     found = scan(folders, full=True)
     result = diff(locked, found)
+    if as_json:
+        removed = [
+            {"source": source, "id": item["id"], "version": item["version"]}
+            for source, item in result.removed
+        ]
+        reviews = [asdict(review) for review in result.reviews]
+        emit({"reviews": reviews, "removed": removed, "extensions": len(found.extensions)})
+        return 1 if result.reviews else 0
     show(result.reviews)
     if result.removed:
         say("Removed since the lock:")
@@ -111,10 +138,16 @@ def diff_command(folders: list[Source], path: Path) -> int:
     return 0
 
 
-def check_command(folders: list[Source], path: Path) -> int:
+def check_command(folders: list[Source], path: Path, as_json: bool = False) -> int:
     indicators = ioc.load(path)
     found = scan(folders, full=False)
     hits = ioc.matches(indicators, found.extensions)
+    if as_json:
+        matches = [
+            {"source": e.source, "id": e.id, "version": e.version, "note": note} for e, note in hits
+        ]
+        emit({"matches": matches, "problems": problems(found)})
+        return 1 if hits or found.problems else 0
     table([(e.source, e.id, e.version, note) for e, note in hits])
     problems_to_stderr(found)
     if hits:
@@ -144,7 +177,9 @@ def main(argv: list[str] | None = None) -> int:
         metavar="DIR",
         help="read the extensions in DIR instead of the editors' own folders (repeatable)",
     )
-    commands.add_parser("list", parents=[common], help="list installed extensions")
+    output = argparse.ArgumentParser(add_help=False)
+    output.add_argument("--json", action="store_true", help="print the result as JSON")
+    commands.add_parser("list", parents=[common, output], help="list installed extensions")
     locker = commands.add_parser(
         "lock", parents=[common], help="record installed extensions and a hash of every file"
     )
@@ -155,12 +190,14 @@ def main(argv: list[str] | None = None) -> int:
         default=Path(LOCK),
         help=f"lock file to write (default: {LOCK})",
     )
-    differ = commands.add_parser("diff", parents=[common], help="flag risky changes since the lock")
+    differ = commands.add_parser(
+        "diff", parents=[common, output], help="flag risky changes since the lock"
+    )
     differ.add_argument(
         "lock", nargs="?", type=Path, default=Path(LOCK), help=f"lock file (default: {LOCK})"
     )
     checker = commands.add_parser(
-        "check", parents=[common], help="look for installed extensions on a list you supply"
+        "check", parents=[common, output], help="look for installed extensions on a list you supply"
     )
     checker.add_argument(
         "--ioc",
@@ -176,12 +213,12 @@ def main(argv: list[str] | None = None) -> int:
     try:
         folders = sources(args.dir)
         if args.command == "list":
-            return list_command(folders)
+            return list_command(folders, args.json)
         if args.command == "lock":
             return lock_command(folders, args.output)
         if args.command == "diff":
-            return diff_command(folders, args.lock)
-        return check_command(folders, args.ioc)
+            return diff_command(folders, args.lock, args.json)
+        return check_command(folders, args.ioc, args.json)
     except (Failure, LockError, ioc.IocError) as exc:
         parser.exit(2, printable(f"extwatch: {exc}") + "\n")
     except OSError as exc:

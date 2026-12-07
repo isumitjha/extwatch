@@ -4,6 +4,10 @@ Notable changes to this project. The format follows [Keep a Changelog](https://k
 
 ## [Unreleased]
 
+### Added
+
+- `--json` for `list`, `diff` and `check` prints the result as JSON, with a rule name for each change `diff` reports and the same exit codes.
+
 ## [0.1.0]
 
 ### Added
