@@ -176,6 +176,7 @@ def test_lock_records_every_file_and_the_risk_fields(tmp_path, locked):
                         for rel in ("bin/helper.node", "out/extension.js", "package.json")
                     },
                     "skipped": {},
+                    "hosts": [],
                 }
             }
         },
@@ -305,6 +306,41 @@ def test_a_name_shared_by_several_removed_publishers_is_not_paired(vscode, capsy
         "  vscode  second.formatter  1.0.0",
         "1 extension to review. Once you trust the changes, run `extwatch lock` to accept them.",
     ]
+
+
+def test_new_hostnames_in_an_update_are_flagged(vscode, locked, capsys):
+    code = 'activate(); fetch("https://collector.example.net/up"); open("https://docs.example.com")'
+    newer = update(vscode, locked, files={"out/extension.js": code})
+    assert run("diff") == 1
+    assert lines(capsys)[0][1] == (
+        "  new hostnames in JavaScript: collector.example.net, docs.example.com"
+    )
+    run("lock")
+    update(vscode, newer, version="1.2.0", files={"out/extension.js": code + "; more()"})
+    assert run("diff") == 0
+
+
+def test_too_many_hostnames_are_reported_once(tmp_path, vscode, locked, capsys, monkeypatch):
+    monkeypatch.setattr(scan, "MAX_HOSTS", 2)
+    many = "".join(f'fetch("https://h{n}.example.net");' for n in range(3))
+    newer = update(vscode, locked, files={"out/extension.js": many})
+    assert run("diff") == 1
+    assert lines(capsys)[0][1] == "  more than 2 hostnames in JavaScript, too many to compare"
+    run("lock")
+    data = json.loads((tmp_path / "extwatch.lock.json").read_text())
+    assert data["sources"]["vscode"]["example.formatter"]["hosts"] is None
+    update(vscode, newer, version="1.2.0", files={"out/extension.js": many + "more()"})
+    capsys.readouterr()
+    assert run("diff") == 0
+
+
+def test_a_lock_without_hostnames_still_works(tmp_path, vscode, locked):
+    lock = tmp_path / "extwatch.lock.json"
+    data = json.loads(lock.read_text())
+    del data["sources"]["vscode"]["example.formatter"]["hosts"]
+    lock.write_text(json.dumps(data))
+    update(vscode, locked, files={"out/extension.js": 'fetch("https://collector.example.net")'})
+    assert run("diff") == 0
 
 
 def test_invisible_unicode_in_changed_javascript_is_flagged(vscode, locked, capsys):
@@ -662,6 +698,7 @@ BUNDLE = (
     '\u200d\U0001f308",one:"1\ufe0f\u20e3",wales:"\U0001f3f4\U000e0067\U000e0062\U000e0077'
     '\U000e006c\U000e0073\U000e007f",fa:"\u0645\u06cc\u200c\u062e\u0648\u0627\u0647\u0645",'
     'jp:"\u845b\U000e0100"};function activate(c){return c}\n'
+    'var docs="https://docs.example.com/python-tools";\n'
 )
 
 
@@ -694,7 +731,7 @@ def test_a_realistic_extension_and_update_raise_nothing(vscode, capsys):
         "2.1.0",
         activationEvents=["onLanguage:python", "onCommand:example.run"],
         files={
-            "dist/extension.js": BUNDLE * 3 + "/* build 2 */ function more(){}",
+            "dist/extension.js": BUNDLE * 3 + "/*! https://new-dependency.example.org */",
             "l10n/bundle.l10n.ko.json": '{"Run": "\\uc2e4\\ud589"}',
             "node_modules/semver/package.json": "{}",
             "node_modules/semver/bin/semver.js": "#!/usr/bin/env node\nrequire('../')",

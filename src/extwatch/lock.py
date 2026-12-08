@@ -50,6 +50,7 @@ def entry(extension: Extension) -> dict[str, Any]:
         **extension.manifest,
         "files": extension.files,
         "skipped": extension.skipped,
+        "hosts": sorted(extension.hosts) if len(extension.hosts) <= scan.MAX_HOSTS else None,
     }
 
 
@@ -96,7 +97,9 @@ def valid(item: Any) -> bool:
         and all(isinstance(value, str) for value in item[key].values())
         for key in ("files", "skipped")
     )
-    return texts and entry_points and lists and maps
+    hosts = item.get("hosts", [])  # missing in locks written before hosts were recorded
+    known = hosts is None or isinstance(hosts, list) and all(isinstance(h, str) for h in hosts)
+    return texts and entry_points and lists and maps and known
 
 
 def load(path: Path) -> dict[str, dict[str, dict[str, Any]]]:
@@ -191,6 +194,12 @@ def compare(old: dict[str, Any] | None, new: Extension) -> list[Change]:
             known = {value.lower() for value in old[key]}
             if added := [value for value in manifest[key] if value.lower() not in known]:
                 changes.append(Change("dependency", f"new in {key}: {', '.join(added)}"))
+        if "hosts" in old and len(new.hosts) > scan.MAX_HOSTS:
+            if old["hosts"] is not None:  # said once, not at every diff
+                text = f"more than {scan.MAX_HOSTS:,} hostnames in JavaScript, too many to compare"
+                changes.append(Change("network", text))
+        elif "hosts" in old and (fresh := sorted(new.hosts - set(old["hosts"] or []))):
+            changes.append(Change("network", f"new hostnames in JavaScript: {listing(fresh)}"))
     started = [event for event in STARTUP if event in manifest["activationEvents"]]
     if started and not (old and set(STARTUP) & set(old["activationEvents"])):
         text = f'starts with the editor: activationEvents include "{started[0]}"'

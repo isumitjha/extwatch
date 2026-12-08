@@ -57,6 +57,10 @@ JOINERS = ("\u200c", "\u200d", "\ufe0f\u200d")
 FLAG_TAGS = re.compile("[\U000e0030-\U000e0039\U000e0061-\U000e007a]{1,7}\U000e007f")
 RUN_LIMIT = 16
 TOTAL_LIMIT = 64
+# The host of a URL that starts a string literal, after any user name and password; the
+# scheme in any case, and the slashes also as \/ the way JSON and some minifiers write them.
+URL = re.compile(r"""["'`](?i:https?|wss?):(?:\\?/){2}(?:[^\s"'`/@\\]*+@)?([A-Za-z0-9.-]++)""")
+MAX_HOSTS = 1_000  # per extension; with more, they are too many to compare
 
 # Directory and file descriptors make every step relative to a folder that is already open, so
 # nothing renamed or swapped for a symlink meanwhile is followed. Windows lacks them.
@@ -96,6 +100,7 @@ class Extension:
     executables: set[str] = field(default_factory=set)
     invisible: dict[str, Invisible] = field(default_factory=dict)
     unscanned: set[str] = field(default_factory=set)  # JavaScript too large to scan
+    hosts: set[str] = field(default_factory=set)  # in URLs in its JavaScript
 
     @property
     def id(self) -> str:
@@ -166,6 +171,21 @@ def inside(value: str) -> str:
     """An entry point as a path in the extension; it starts with ../ if it is outside it."""
     path = posixpath.normpath(value.replace("\\", "/"))
     return f"../{path}" if posixpath.isabs(path) else path
+
+
+def hosts(text: str, limit: int) -> set[str]:
+    """Up to `limit` host names and IPv4 addresses of the URLs written out in strings in `text`."""
+    found = set()
+    for match in URL.finditer(text):
+        if len(found) >= limit:
+            break
+        if len(match[1]) > 253:  # longer than a host name can be
+            continue
+        labels = match[1].strip(".").lower().split(".")
+        numeric = len(labels) == 4 and all(label.isdigit() for label in labels)
+        if len(labels) > 1 and all(labels) and (labels[-1].isalpha() or numeric):
+            found.add(".".join(labels))
+    return found
 
 
 # Tokens that always match, unterminated strings and comments included, so both passes take
@@ -354,8 +374,14 @@ class Reader:
             extension.executables.add(path)
         if javascript and info.st_size > MAX_SCAN:
             extension.unscanned.add(path)
-        elif javascript and (found := invisible(b"".join(chunks).decode("utf-8-sig", "replace"))):
-            extension.invisible[path] = found
+        elif javascript:
+            text = b"".join(chunks).decode("utf-8-sig", "replace")
+            if found := invisible(text):
+                extension.invisible[path] = found
+            if (
+                room := MAX_HOSTS + 1 - len(extension.hosts)
+            ) > 0:  # one more shows there are too many
+                extension.hosts |= hosts(text, room)
 
 
 def version_key(version: str) -> tuple[int, ...]:

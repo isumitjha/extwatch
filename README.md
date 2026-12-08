@@ -5,7 +5,7 @@
 
 Editor extensions update themselves by default, and an update runs with the same access as the version you chose to install. That makes the update the easy way in: publish something harmless, wait until people trust it, then ship the payload as a normal update. Socket [tracked 73 such sleeper extensions](https://socket.dev/blog/73-open-vsx-sleeper-extensions-glassworm) on Open VSX in April 2026, aimed at VS Code, Cursor, Windsurf and VSCodium, whose payloads came as thin loaders, obfuscated JavaScript or bundled native binaries. The campaign behind them, GlassWorm, first appeared in October 2025 [hiding its code in Unicode variation selectors](https://www.paloaltonetworks.com/blog/security-operations/glassworm-first-self-propagating-worm-using-invisible-code-hits-openvsx-marketplace/), which editors and diff views show as nothing at all.
 
-`extwatch` records the extensions you have installed, with a hash of every file, and tells you which ones changed since then in the ways that matter: they now start with the editor, load a different file, ship a new binary or script, pull in other extensions, come from another publisher, or carry JavaScript with invisible characters in it. It only reads extension files; it never runs, imports or follows anything in them.
+`extwatch` records the extensions you have installed, with a hash of every file, and tells you which ones changed since then in the ways that matter: they now start with the editor, load a different file, ship a new binary or script, pull in other extensions, come from another publisher, call servers they did not call before, or carry JavaScript with invisible characters in it. It only reads extension files; it never runs, imports or follows anything in them.
 
 ## Install
 
@@ -67,7 +67,7 @@ cursor  example.notes  0.2.0  test entry
 1 installed extension on the list.
 ```
 
-`--json` prints the result of `list`, `diff` or `check` as JSON, for scripts and CI, with the same exit codes. Each change in `diff` has a `rule` (`new`, `publisher`, `entry-point`, `dependency`, `activation`, `executable`, `invisible-unicode`, `unscanned`, `unchecked`, `in-place` or `unreadable`) next to its text:
+`--json` prints the result of `list`, `diff` or `check` as JSON, for scripts and CI, with the same exit codes. Each change in `diff` has a `rule` (`new`, `publisher`, `entry-point`, `dependency`, `network`, `activation`, `executable`, `invisible-unicode`, `unscanned`, `unchecked`, `in-place` or `unreadable`) next to its text:
 
 ```console
 $ extwatch diff --json
@@ -112,6 +112,7 @@ Extensions are matched by editor and id (`publisher.name`, ignoring case).
 | Entry point | `main` or `browser` is set and points at another file, or at a file outside the extension's folder. `./out/main.js` and `out/main` count as the same file; a removed entry point is not flagged. |
 | New native or executable files | A file that was not there before is a native module or program (`.node`, `.exe`, `.dll`, `.so`, `.dylib`, or an ELF, Mach-O or Windows binary by its first bytes) or a script (`.sh`, `.bash`, `.zsh`, `.command`, `.ps1`, `.bat`, `.cmd`, or a file other than JavaScript that starts with `#!`). Changed copies of files the lock already had are not flagged. |
 | Dependencies | New ids in `extensionDependencies` or `extensionPack`, which the editor installs along with the extension. |
+| New hostnames | A URL written out in a string in the extension's JavaScript (`"https://host/..."`, or `http`, `ws`, `wss`, in any case, and with the slashes also escaped as `\/`) names a host or IPv4 address that none did in the locked version. Links in comments do not count. An extension with more than 1,000 hostnames is reported once as having too many to compare. An extension in a lock written by extwatch 0.1.0 is checked once it has been locked again. |
 | Publisher | A locked extension is gone and one with the same name from another publisher took its place. |
 | Invisible Unicode | A JavaScript file that is new or changed hides invisible characters, as defined below. JavaScript means `.js`, `.mjs` and `.cjs` files and whatever file `main` or `browser` loads, which Node finds even without the `.js`. |
 | Too large to scan | A new or changed JavaScript file is over 64 MiB, so it was hashed but not scanned. |
@@ -173,7 +174,7 @@ Each extension is a folder with a `package.json`. Folders listed in the editor's
 
 - **Platforms.** Tested on macOS and Linux. On Windows the same folders are read, but without directory descriptors, so a folder swapped for a link while `extwatch` runs could be followed; CI does not run on Windows.
 - **Clues, not verdicts.** Every rule flags a change worth a look, not proof of harm, and an extension can do harm without tripping any of them, for example by downloading its payload at run time. Read what `diff` points at before you accept it.
-- **One file type.** Only JavaScript is scanned for invisible characters; a payload in another file that the code reads at run time is not. Tricks that need only a few characters, such as the bidirectional overrides of Trojan Source, are below the thresholds, and so is data hidden one bit at a time by putting or leaving out the usual U+FE0F after emoji, which cannot be told apart from real emoji.
+- **One file type.** Only JavaScript is scanned for invisible characters and hostnames; a payload in another file that the code reads at run time is not, and neither is an address put together at run time. Tricks that need only a few characters, such as the bidirectional overrides of Trojan Source, are below the thresholds, and so is data hidden one bit at a time by putting or leaving out the usual U+FE0F after emoji, which cannot be told apart from real emoji.
 - **Only the extensions folder.** Built-in extensions inside the editor's application folder are not read; they change with the editor. Neither is an extension that the editor's `extensions.json` registers at a path outside the extensions folder.
 - **Locks and `--dir`.** A lock names the editors' own folders by editor, so it can be compared on another machine, but `--dir` folders by absolute path.
 
@@ -186,10 +187,6 @@ uv run pytest
 ```
 
 Tests build extension folders in a temporary directory, with an empty home folder, so they never read the extensions installed on the machine that runs them and need no network. See [CONTRIBUTING.md](CONTRIBUTING.md) and [CHANGELOG.md](CHANGELOG.md).
-
-## Roadmap
-
-- Flag network hostnames that an update adds to an extension's JavaScript
 
 ## License
 
