@@ -4,7 +4,7 @@ build-backend = "hatchling.build"
 
 [project]
 name = "isumitjha-extwatch"
-version = "0.1.0"
+version = "0.2.0"
 description = "Lock the editor extensions you have installed and flag updates that change them for the worse"
 readme = "README.md"
 requires-python = ">=3.13"
