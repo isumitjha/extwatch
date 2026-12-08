@@ -5,6 +5,7 @@ import os
 import shutil
 import sys
 import threading
+from importlib.metadata import version
 
 import pytest
 from conftest import install, run
@@ -687,7 +688,7 @@ def test_version(capsys):
     with pytest.raises(SystemExit) as exit:
         run("--version")
     assert exit.value.code == 0
-    assert capsys.readouterr().out.strip() == "0.1.0"
+    assert capsys.readouterr().out.strip() == version("isumitjha-extwatch")
 
 
 # Raw characters as minified bundles keep them: core-js's whitespace tables, emoji, translations.
